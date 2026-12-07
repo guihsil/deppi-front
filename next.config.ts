@@ -17,10 +17,8 @@ const nextConfig: NextConfig = {
     },
   },
   async rewrites() {
-    const configuredUrl = process.env.API_BASE_URL;
-    if (!configuredUrl) {
-      throw new Error("A variável de ambiente API_BASE_URL não está configurada.");
-    }
+    const configuredUrl =
+      process.env.API_BASE_URL ?? "https://deppi-api-3i98.onrender.com";
 
     let backendUrl: URL;
     try {

@@ -1202,6 +1202,113 @@
     }
   }
 
+  .course-cover-field {
+    display: grid;
+    gap: 0.75rem;
+  }
+
+  .course-form-cover-preview,
+  .course-table-cover {
+    width: 9rem;
+    height: 6rem;
+  }
+
+  .course-table-cover {
+    width: 5.5rem;
+    height: 3.5rem;
+    margin-bottom: 0.5rem;
+  }
+
+  .enrollment-queue-filters {
+    display: grid;
+    gap: 1rem;
+  }
+
+  .enrollment-status-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+
+  .enrollment-queue-filters label {
+    display: grid;
+    gap: 0.35rem;
+  }
+
+  .enrollment-queue-filters input {
+    width: 100%;
+  }
+
+  .enrollment-table-wrap {
+    overflow-x: auto;
+  }
+
+  .enrollment-table {
+    width: 100%;
+    min-width: 760px;
+    border-collapse: collapse;
+  }
+
+  .enrollment-table th,
+  .enrollment-table td {
+    border-bottom: 1px solid var(--color-line);
+    padding: 0.75rem;
+    text-align: left;
+    vertical-align: top;
+  }
+
+  .enrollment-table th {
+    border-bottom-width: 2px;
+  }
+
+  .enrollment-status {
+    display: inline-flex;
+    border: 2px solid var(--color-ink);
+    border-radius: 999px;
+    padding: 0.25rem 0.55rem;
+    font-size: 0.78rem;
+    font-weight: 800;
+  }
+
+  .status-pendente {
+    background: #fff3bf;
+  }
+
+  .status-deferido {
+    background: #d8f3dc;
+  }
+
+  .status-indeferido,
+  .status-cancelado {
+    background: #fde2e1;
+  }
+
+  .my-enrollment-list {
+    display: grid;
+    gap: 1rem;
+  }
+
+  .my-enrollment-card {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 0.75rem 1rem;
+  }
+
+  .my-enrollment-card h2,
+  .my-enrollment-card p {
+    margin: 0;
+  }
+
+  .my-enrollment-card .btn {
+    grid-column: 2;
+  }
+
+  .my-enrollment-detail {
+    display: grid;
+    gap: 1rem;
+  }
+
   .center-msg {
     padding: 4rem 1rem;
     text-align: center;

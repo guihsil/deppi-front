@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react
 import { ApiError, api } from "../api";
 import { useAuth } from "../auth/AuthContext";
 import { courseEnrollmentPath } from "../lib/enrollment-review";
+import CourseCover from "../components/CourseCover";
 
 type Institution = {
   id: string;
@@ -27,6 +28,7 @@ type Course = {
   status?: string;
   diasSemana?: string[];
   inscricoes?: number;
+  capaUrl?: string | null;
 };
 
 const COURSE_STATUSES = [
@@ -199,7 +201,27 @@ function normalizeCourse(value: unknown): Course | null {
     status: readText(value.status ?? value.situacao ?? value.estado),
     diasSemana: Array.isArray(value.diasSemana) ? value.diasSemana.map((day) => String(day)) : [],
     inscricoes,
+    capaUrl:
+      readText(value.capaUrl) ??
+      readText(value.capa) ??
+      readText(value.cover) ??
+      readText(value.imagemUrl) ??
+      readText(value.imagem) ??
+      null,
   };
+}
+
+function findCreatedCourseId(value: unknown): string | null {
+  if (!isRecord(value)) return typeof value === "string" ? value : null;
+  for (const key of ["id", "cursoId", "codigo"]) {
+    const id = readText(value[key]);
+    if (id) return id;
+  }
+  for (const key of ["curso", "data", "resultado"]) {
+    const nested = findCreatedCourseId(value[key]);
+    if (nested) return nested;
+  }
+  return null;
 }
 
 function parseCourses(value: unknown): Course[] {
@@ -235,6 +257,9 @@ export default function CursosScreen({ mode = "deppi" }: { mode?: "deppi" | "pro
   const [statusFilter, setStatusFilter] = useState("");
   const [actionCourseId, setActionCourseId] = useState<string | null>(null);
   const [form, setForm] = useState<FormState>(emptyForm);
+  const [coverFile, setCoverFile] = useState<File | null>(null);
+  const [coverPreview, setCoverPreview] = useState<string | null>(null);
+  const [coverError, setCoverError] = useState("");
 
   const loadData = useCallback(async () => {
     if (!token) {
@@ -299,6 +324,9 @@ export default function CursosScreen({ mode = "deppi" }: { mode?: "deppi" | "pro
   function resetForm() {
     setSelectedId(null);
     setForm(emptyForm);
+    setCoverFile(null);
+    setCoverPreview(null);
+    setCoverError("");
     setFeedback(null);
   }
 
@@ -317,6 +345,9 @@ export default function CursosScreen({ mode = "deppi" }: { mode?: "deppi" | "pro
 
   function handleEdit(course: Course) {
     setSelectedId(course.id);
+    setCoverFile(null);
+    setCoverError("");
+    setCoverPreview(course.capaUrl ?? null);
     setForm({
       nome: course.nome,
       cargaHoraria: String(course.cargaHoraria),
@@ -334,6 +365,10 @@ export default function CursosScreen({ mode = "deppi" }: { mode?: "deppi" | "pro
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!token) return;
+    if (coverError) {
+      setFeedback({ message: coverError, ok: false });
+      return;
+    }
 
     const nome = form.nome.trim();
     const cargaHoraria = Number(form.cargaHoraria);
@@ -395,6 +430,7 @@ export default function CursosScreen({ mode = "deppi" }: { mode?: "deppi" | "pro
     setFeedback(null);
     let successMessage: string;
     try {
+      let savedCourseId = selectedId;
       if (selectedId) {
         await api<unknown>(`/cursos/${encodeURIComponent(selectedId)}`, {
           method: "PUT",
@@ -404,12 +440,32 @@ export default function CursosScreen({ mode = "deppi" }: { mode?: "deppi" | "pro
         successMessage = "Curso atualizado com sucesso.";
       } else {
         if (!isProfessorMode) return;
-        await api<unknown>("/cursos", {
+        const created = await api<unknown>("/cursos", {
           method: "POST",
           token,
           body,
         });
+        savedCourseId = findCreatedCourseId(created);
         successMessage = "Curso enviado para análise. A equipe DEPPI fará a avaliação.";
+      }
+
+      if (coverFile && savedCourseId) {
+        const formData = new FormData();
+        formData.append("cover", coverFile);
+        await api<unknown>(`/cursos/${encodeURIComponent(savedCourseId)}/capa`, {
+          method: "POST",
+          token,
+          body: formData,
+        });
+        const localCoverUrl = URL.createObjectURL(coverFile);
+        setCourses((current) =>
+          current.map((course) =>
+            course.id === savedCourseId ? { ...course, capaUrl: localCoverUrl } : course,
+          ),
+        );
+        successMessage += " Capa enviada com sucesso.";
+      } else if (coverFile && !savedCourseId) {
+        throw new ApiError("O curso foi salvo, mas a API não informou o identificador necessário para enviar a capa.", 502);
       }
 
       resetForm();
@@ -671,6 +727,49 @@ export default function CursosScreen({ mode = "deppi" }: { mode?: "deppi" | "pro
               <p className="muted">Selecione os dias da semana em que as aulas ocorrerão.</p>
             </fieldset>
 
+            <fieldset className="md:col-span-2 course-cover-field">
+              <legend>Capa do curso</legend>
+              {coverPreview && (
+                <CourseCover
+                  src={coverPreview}
+                  alt="Prévia da capa do curso"
+                  className="course-form-cover-preview"
+                />
+              )}
+              <input
+                type="file"
+                accept="image/jpeg,image/png,application/pdf"
+                onChange={(event) => {
+                  const file = event.target.files?.[0] ?? null;
+                  setCoverError("");
+                  if (!file) {
+                    setCoverFile(null);
+                    setCoverPreview(null);
+                    return;
+                  }
+                  const allowed = ["image/jpeg", "image/png", "application/pdf"];
+                  if (!allowed.includes(file.type)) {
+                    setCoverFile(null);
+                    setCoverPreview(null);
+                    setCoverError("Selecione um arquivo JPG, PNG ou PDF.");
+                    event.target.value = "";
+                    return;
+                  }
+                  if (file.size > 5 * 1024 * 1024) {
+                    setCoverFile(null);
+                    setCoverPreview(null);
+                    setCoverError("A capa deve ter no máximo 5 MB.");
+                    event.target.value = "";
+                    return;
+                  }
+                  setCoverFile(file);
+                  setCoverPreview(URL.createObjectURL(file));
+                }}
+              />
+              <p className="muted">JPG, PNG ou PDF. Tamanho máximo: 5 MB.</p>
+              {coverError && <p className="alert" role="alert">{coverError}</p>}
+            </fieldset>
+
             <div className="md:col-span-2 flex items-center gap-3">
               <button className="btn" type="submit" disabled={saving || loading}>
                 {saving ? "Salvando..." : selectedId ? "Salvar alterações" : "Cadastrar curso"}
@@ -728,6 +827,13 @@ export default function CursosScreen({ mode = "deppi" }: { mode?: "deppi" | "pro
                   {filteredCourses.map((course) => (
                     <tr key={course.id} className="border-b border-slate-200 align-top">
                       <td className="p-3">
+                        {course.capaUrl && (
+                          <CourseCover
+                            src={course.capaUrl}
+                            alt={`Capa do curso ${course.nome}`}
+                            className="course-table-cover"
+                          />
+                        )}
                         <strong>{course.nome}</strong>
                         <div className="muted">
                           {course.cargaHoraria}h · {course.diasSemana?.length ? course.diasSemana.join(", ") : "Dias não informados"}
