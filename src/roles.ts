@@ -18,12 +18,14 @@ export type RouteDefinition = {
 export const ROUTES: readonly RouteDefinition[] = [
   { path: "/admin", label: "Início", roles: ["ADMIN"] },
   { path: "/deppi", label: "Início", roles: ["DEPPI"] },
+  { path: "/deppi/inscricoes", label: "Inscrições", roles: ["DEPPI", "ADMIN"] },
   { path: "/deppi/instituicoes", label: "Instituições", roles: ["DEPPI", "ADMIN"] },
   { path: "/deppi/professores", label: "Professores", roles: ["DEPPI"] },
   { path: "/deppi/cursos", label: "Cursos", roles: ["DEPPI", "ADMIN"] },
   { path: "/professor", label: "Início", roles: ["PROFESSOR"] },
   { path: "/professor/cursos", label: "Criar curso", roles: ["PROFESSOR"] },
   { path: "/aluno", label: "Início", roles: ["ALUNO"] },
+  { path: "/aluno/minhas-inscricoes", label: "Minhas inscrições", roles: ["ALUNO"] },
   { path: "/professor/conta", label: "Minha conta", roles: ["PROFESSOR"] },
 ];
 

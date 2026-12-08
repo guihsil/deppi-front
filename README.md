@@ -4,11 +4,12 @@ Aplicação web do DEPPI em Next.js App Router, React, TypeScript e Tailwind CSS
 
 ## Configuração
 
-Configure `API_BASE_URL` no ambiente (consulte `.env.example`). Essa URL é usada
-pelas rotas de API existentes e pelo rewrite `/backend/:path*`, que encaminha as
-chamadas do navegador à API sem conflitar com os handlers locais em `/api/*`.
-O endereço precisa ser uma URL absoluta HTTP ou HTTPS, sem query string ou
-fragmento.
+Por padrão, a aplicação usa `https://deppi-api-3i98.onrender.com`. Se necessário,
+sobrescreva `API_BASE_URL` no ambiente (consulte `.env.example`). Essa URL é
+usada pelas rotas de API existentes e pelo rewrite `/backend/:path*`, que
+encaminha as chamadas do navegador à API sem conflitar com os handlers locais em
+`/api/*`. O endereço precisa ser uma URL absoluta HTTP ou HTTPS, sem query string
+ou fragmento.
 
 ## Desenvolvimento
 

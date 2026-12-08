@@ -1,9 +1,6 @@
 export function backendApiUrl(path: string): string {
-  const configuredUrl = process.env.API_BASE_URL;
-
-  if (!configuredUrl) {
-    throw new Error('A variável de ambiente API_BASE_URL não está configurada.');
-  }
+  const configuredUrl =
+    process.env.API_BASE_URL ?? 'https://deppi-api-3i98.onrender.com';
 
   let baseUrl: URL;
   try {
