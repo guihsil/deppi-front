@@ -58,14 +58,13 @@ function fieldErrors(data: unknown): ApiFieldError[] {
   });
 }
 
-export async function api<T>(
+async function request(
   path: string,
-  { method = "GET", body, token, auth = true, cache, signal }: ApiOptions = {},
-): Promise<T> {
+  { method = "GET", body, token, cache, signal }: ApiOptions,
+): Promise<Response> {
   const isFormData = typeof FormData !== "undefined" && body instanceof FormData;
-  let response: Response;
   try {
-    response = await fetch(`${API_BASE}${path}`, {
+    return await fetch(`${API_BASE}${path}`, {
       method,
       cache,
       signal,
@@ -83,46 +82,78 @@ export async function api<T>(
   } catch {
     throw new ApiError("Não foi possível falar com o servidor. Tente novamente.", 0);
   }
+}
 
-  if (response.status === 204) return undefined as T;
-
-  let data: unknown;
-  let responseText: string | null = null;
+async function readData(response: Response): Promise<unknown> {
+  let responseText: string;
   try {
     responseText = await response.text();
   } catch {
     if (response.ok) {
       throw new ApiError("Não foi possível ler a resposta do servidor.", response.status);
     }
+    return null;
   }
 
-  if (responseText !== null) {
-    try {
-      data = JSON.parse(responseText);
-    } catch {
-      if (response.ok) {
-        throw new ApiError("O servidor retornou uma resposta inválida.", response.status);
-      }
-      data = responseText.trim() ? { message: responseText.trim() } : null;
+  try {
+    return JSON.parse(responseText);
+  } catch {
+    if (response.ok) {
+      throw new ApiError("O servidor retornou uma resposta inválida.", response.status);
     }
-  } else {
-    data = null;
+    const message = responseText.trim();
+    return message ? { message } : null;
   }
+}
 
-  if (!response.ok) {
-    if (response.status === 401 && auth && !signal?.aborted && typeof window !== "undefined") {
-      window.dispatchEvent(new Event("deppi:unauthorized"));
-    }
-    const fields = fieldErrors(data);
-    throw new ApiError(
-      errorMessage(data) ??
-        (fields.length > 0
-          ? "Corrija os campos destacados."
-          : `Algo deu errado (HTTP ${response.status}).`),
-      response.status,
-      fields,
-    );
+function throwResponseError(
+  response: Response,
+  data: unknown,
+  { auth = true, signal }: ApiOptions,
+): never {
+  if (response.status === 401 && auth && !signal?.aborted && typeof window !== "undefined") {
+    window.dispatchEvent(new Event("deppi:unauthorized"));
   }
+  const fields = fieldErrors(data);
+  throw new ApiError(
+    errorMessage(data) ??
+      (fields.length > 0
+        ? "Corrija os campos destacados."
+        : `Algo deu errado (HTTP ${response.status}).`),
+    response.status,
+    fields,
+  );
+}
 
+export async function api<T>(path: string, options: ApiOptions = {}): Promise<T> {
+  const response = await request(path, options);
+  if (response.status === 204) return undefined as T;
+
+  const data = await readData(response);
+  if (!response.ok) throwResponseError(response, data, options);
   return data as T;
+}
+
+export async function apiBlob(
+  path: string,
+  options: Pick<ApiOptions, "token" | "auth" | "cache" | "signal"> = {},
+): Promise<Blob> {
+  const response = await request(path, options);
+  if (!response.ok) throwResponseError(response, await readData(response), options);
+
+  const mediaType = response.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase();
+  if (response.status !== 200 || mediaType !== "text/csv") {
+    throw new ApiError("O servidor retornou um arquivo CSV inválido.", response.status);
+  }
+
+  let blob: Blob;
+  try {
+    blob = await response.blob();
+  } catch {
+    throw new ApiError("Não foi possível ler o arquivo CSV.", response.status);
+  }
+  if (blob.size === 0) {
+    throw new ApiError("O servidor retornou um arquivo CSV vazio.", response.status);
+  }
+  return blob;
 }
