@@ -15,6 +15,7 @@ type ApiErrorBody = {
   message?: unknown;
   detail?: unknown;
   title?: unknown;
+  msg?: unknown;
   erros?: unknown;
 };
 
@@ -40,6 +41,7 @@ function errorMessage(data: unknown): string | undefined {
   if (typeof body.detail === "string") return body.detail;
   if (typeof body.title === "string") return body.title;
   if (typeof (body as { erro?: unknown }).erro === "string") return (body as { erro: string }).erro;
+  if (typeof body.msg === "string") return body.msg;
   return undefined;
 }
 
@@ -132,6 +134,17 @@ export async function api<T>(path: string, options: ApiOptions = {}): Promise<T>
   const data = await readData(response);
   if (!response.ok) throwResponseError(response, data, options);
   return data as T;
+}
+
+export async function apiStatus(
+  path: string,
+  options: ApiOptions & { expectedStatus: number },
+): Promise<void> {
+  const response = await request(path, options);
+  if (!response.ok) throwResponseError(response, await readData(response), options);
+  if (response.status !== options.expectedStatus) {
+    throw new ApiError(`O servidor retornou um status inesperado (HTTP ${response.status}).`, response.status);
+  }
 }
 
 export async function apiBlob(
