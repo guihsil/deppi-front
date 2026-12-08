@@ -37,6 +37,5 @@ export function isRole(value: unknown): value is Role {
 
 export function homeFor(cargos: readonly Role[] = []): string {
   const role = ROLE_ORDER.find((candidate) => cargos.includes(candidate));
-  if (!role) return "/login";
-  return ROUTES.find((route) => route.roles.includes(role))?.path ?? "/login";
+  return ROUTES.find((route) => role && route.roles.includes(role))?.path ?? "/perfil";
 }

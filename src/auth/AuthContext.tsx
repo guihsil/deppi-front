@@ -35,6 +35,7 @@ type AuthContextValue = {
   ready: boolean;
   login: (email: string, senha: string) => Promise<Session>;
   updateUserName: (nome: string) => void;
+  removeUserRole: (cargo: Role, token: string) => void;
   logout: () => void;
 };
 
@@ -122,16 +123,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return newSession;
   }, []);
 
-  const updateUserName = useCallback((nome: string) => {
-    if (!session) return;
+  const updateSessionUser = useCallback((token: string, update: (usuario: Usuario) => Usuario) => {
+    const currentSession = loadSession();
+    if (currentSession?.token !== token) return;
 
-    const updatedSession: Session = {
-      ...session,
-      usuario: { ...session.usuario, nome },
-    };
+    const usuario = update(currentSession.usuario);
+    if (usuario === currentSession.usuario) return;
+    const updatedSession = { ...currentSession, usuario };
     localStorage.setItem(KEY, JSON.stringify(updatedSession));
     setSession(updatedSession);
-  }, [session]);
+  }, []);
+
+  const updateUserName = useCallback((nome: string) => {
+    if (session) updateSessionUser(session.token, (usuario) => ({ ...usuario, nome }));
+  }, [session, updateSessionUser]);
+
+  const removeUserRole = useCallback((cargo: Role, token: string) => {
+    updateSessionUser(token, (usuario) => {
+      if (!usuario.cargos.includes(cargo)) return usuario;
+      return { ...usuario, cargos: usuario.cargos.filter((current) => current !== cargo) };
+    });
+  }, [updateSessionUser]);
 
   useEffect(() => {
     window.addEventListener("deppi:unauthorized", logout);
@@ -147,9 +159,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       ready,
       login,
       updateUserName,
+      removeUserRole,
       logout,
     }),
-    [session, ready, login, updateUserName, logout],
+    [session, ready, login, updateUserName, removeUserRole, logout],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

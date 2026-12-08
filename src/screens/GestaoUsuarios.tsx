@@ -14,8 +14,9 @@ type Account = {
   cargos: { cargo: Role }[];
 };
 
-const PROMOTION_ROLES = ["DEPPI", "ADMIN"] as const;
-type Promotion = { account: Account; cargo: (typeof PROMOTION_ROLES)[number] };
+const MANAGED_ROLES = ["DEPPI", "ADMIN"] as const;
+type ManagedRole = (typeof MANAGED_ROLES)[number];
+type RoleChange = { account: Account; cargo: ManagedRole; action: "add" | "remove" };
 type ListResult = { attempt: number; accounts: Account[] | null; error: ApiError | null };
 
 const registrationDate = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short" });
@@ -34,16 +35,19 @@ function isAccount(value: unknown): value is Account {
 }
 
 function Users({ token }: { token: string }) {
+  const { usuario, removeUserRole } = useAuth();
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<ListResult | null>(null);
   const [search, setSearch] = useState("");
   const [roleFilter, setRoleFilter] = useState<Role | "">("");
-  const [promotion, setPromotion] = useState<Promotion | null>(null);
-  const [promotionError, setPromotionError] = useState<ApiError | null>(null);
+  const [profileId, setProfileId] = useState<string>();
+  const [change, setChange] = useState<RoleChange | null>(null);
+  const [changeError, setChangeError] = useState<ApiError | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
-  const [unconfirmed, setUnconfirmed] = useState<string | null>(null);
+  const [reloadNotice, setReloadNotice] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
-  const pendingPromotion = useRef<AbortController | null>(null);
+  const pendingChange = useRef<AbortController | null>(null);
+  const authenticatedId = usuario?.id || profileId;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -51,17 +55,18 @@ function Users({ token }: { token: string }) {
 
     async function loadAccounts() {
       try {
-        const data = await api<unknown>("/users", { token, signal, cache: "no-store" });
+        const data = await api<unknown>("/users", { token, signal, cache: "no-store", expectedStatus: 200 });
         if (signal.aborted) return;
         if (!Array.isArray(data) || !data.every(isAccount)) {
           throw new ApiError("A API retornou uma lista de contas inválida.", 502);
         }
 
         setResult({ attempt, accounts: data, error: null });
-        setUnconfirmed(null);
+        setReloadNotice(null);
       } catch (cause) {
         if (signal.aborted) return;
         const error = cause instanceof ApiError ? cause : new ApiError("Falha ao consultar as contas.", 0);
+        if (error.status === 403) removeUserRole("ADMIN", token);
         setResult((previous) => ({
           attempt,
           accounts: error.status === 401 || error.status === 403 ? null : previous?.accounts ?? null,
@@ -72,14 +77,15 @@ function Users({ token }: { token: string }) {
 
     void loadAccounts();
     return () => controller.abort();
-  }, [attempt, token]);
+  }, [attempt, removeUserRole, token]);
 
-  useEffect(() => () => pendingPromotion.current?.abort(), []);
+  useEffect(() => () => pendingChange.current?.abort(), []);
 
   const accounts = result?.accounts ?? null;
   const loading = result?.attempt !== attempt;
   const listError = loading ? null : result.error;
-  const canPromote = !loading && !listError && !sending && !unconfirmed;
+  const canChangeRole = !loading && !listError && !sending && !reloadNotice;
+  const isRemoval = change?.action === "remove";
   const searchTerm = search.trim().toLocaleLowerCase("pt-BR");
   const visibleAccounts = accounts?.filter(({ nome, emailInstitucional, cargos }) => {
     const matchesSearch = nome.toLocaleLowerCase("pt-BR").includes(searchTerm)
@@ -91,49 +97,102 @@ function Users({ token }: { token: string }) {
     setAttempt((previous) => previous + 1);
   }
 
-  function openPromotion(selection: Promotion) {
+  function openChange(selection: RoleChange) {
     setSuccess(null);
-    setPromotionError(null);
-    setPromotion(selection);
+    setChangeError(null);
+    setChange(selection);
   }
 
-  async function confirmPromotion() {
-    if (!promotion || !canPromote || pendingPromotion.current) return;
+  async function confirmChange() {
+    if (!change || !canChangeRole || pendingChange.current) return;
 
-    const { account, cargo } = promotion;
+    const { account, cargo, action } = change;
     const controller = new AbortController();
     const { signal } = controller;
-    pendingPromotion.current = controller;
+    pendingChange.current = controller;
     setSending(true);
-    setPromotionError(null);
+    setChangeError(null);
 
     try {
-      await apiStatus("/admin/cadastro", {
-        method: "POST",
-        token,
-        signal,
-        body: { id: account.id, cargo },
-        expectedStatus: 201,
-      });
-      if (signal.aborted) return;
+      if (action === "remove") {
+        let userId = authenticatedId;
+        if (!userId) {
+          try {
+            const profile = await api<{ id?: unknown; usuario?: { id?: unknown } } | null>(
+              "/users/me", { token, signal, cache: "no-store", expectedStatus: 200 },
+            );
+            if (signal.aborted) return;
+            const id = profile?.usuario?.id ?? profile?.id;
+            if (typeof id === "string" && id.trim()) {
+              userId = id;
+              setProfileId(id);
+            }
+          } catch (cause) {
+            if (signal.aborted) return;
+            if (cause instanceof ApiError && cause.status === 401) throw cause;
+          }
+        }
 
-      setPromotion(null);
-      setSuccess(`Cargo ${cargo} concedido a ${account.nome}.`);
-      reloadAccounts();
+        const response = await api<{ mensagem?: unknown; usuario?: unknown } | null>(
+          `/admin/usuarios/${encodeURIComponent(account.id)}/cargos/${cargo}`,
+          { method: "DELETE", token, signal, expectedStatus: 200 },
+        );
+        if (signal.aborted) return;
+        const updated = response?.usuario;
+        if (typeof response?.mensagem !== "string" || !isAccount(updated) || updated.id !== account.id
+          || updated.cargos.some((role) => role.cargo === cargo)) {
+          throw new ApiError("A API retornou dados inválidos para a remoção.", 502);
+        }
+
+        setResult((previous) => previous?.accounts ? {
+          ...previous,
+          accounts: previous.accounts.map((row) => row.id === updated.id ? updated : row),
+        } : previous);
+        if (cargo === "ADMIN" && (!userId || updated.id === userId)) {
+          reloadAccounts();
+        }
+        if (cargo === "DEPPI" && updated.id === userId) {
+          removeUserRole(cargo, token);
+        }
+        setSuccess(`Cargo ${cargo} removido da conta de ${account.nome}.`);
+      } else {
+        await apiStatus("/admin/cadastro", {
+          method: "POST",
+          token,
+          signal,
+          body: { id: account.id, cargo },
+          expectedStatus: 201,
+        });
+        if (signal.aborted) return;
+
+        setSuccess(`Cargo ${cargo} concedido a ${account.nome}.`);
+        reloadAccounts();
+      }
+      setChange(null);
     } catch (cause) {
       if (signal.aborted) return;
-      const error = cause instanceof ApiError ? cause : new ApiError("Falha ao enviar a promoção.", 0);
+      const error = cause instanceof ApiError ? cause : new ApiError("Falha ao enviar a alteração.", 0);
+      if (error.status === 403) {
+        setResult({ attempt, accounts: null, error });
+        setChange(null);
+        removeUserRole("ADMIN", token);
+        return;
+      }
 
       const gatewayError = error.status === 502 || error.status === 504;
       const unexpectedSuccess = error.status >= 200 && error.status < 300;
       if (error.status === 0 || gatewayError || unexpectedSuccess) {
-        setPromotion(null);
-        setUnconfirmed(`O servidor não confirmou a concessão do cargo ${cargo} a ${account.nome}.`);
+        setChange(null);
+        const operation = action === "remove" ? "remoção" : "concessão";
+        setReloadNotice(`O servidor não confirmou a ${operation} do cargo ${cargo} na conta de ${account.nome}.`);
       } else {
-        setPromotionError(error);
+        setChangeError(error);
+        if (action === "remove" && (error.status === 404 || error.status === 409)) {
+          setReloadNotice(error.message || "A lista de contas precisa ser atualizada.");
+        }
       }
     } finally {
-      pendingPromotion.current = null;
+      pendingChange.current = null;
       if (!signal.aborted) setSending(false);
     }
   }
@@ -143,7 +202,6 @@ function Users({ token }: { token: string }) {
       <header className="page-head">
         <div>
           <h1 className="page-title">Gestão de usuários</h1>
-          <p className="muted">A remoção de cargos está indisponível. Você pode adicionar DEPPI ou ADMIN.</p>
         </div>
       </header>
 
@@ -152,10 +210,10 @@ function Users({ token }: { token: string }) {
         {loading && <p className="muted">{accounts ? "Recarregando lista…" : "Carregando contas…"}</p>}
       </div>
 
-      {unconfirmed && (
+      {reloadNotice && !change && (
         <div className="my-4">
           <p className="alert" role="alert">
-            {unconfirmed} Recarregue a lista para conferir os cargos antes de tentar novamente.
+            {reloadNotice} Recarregue a lista para conferir os cargos antes de tentar novamente.
           </p>
           {!listError && <button className="btn btn-ghost" type="button" onClick={reloadAccounts} disabled={loading}>Recarregar lista</button>}
         </div>
@@ -165,17 +223,15 @@ function Users({ token }: { token: string }) {
         <div className="my-4">
           <div className="alert" role="alert">
             <p className="font-bold">
-              {listError.status === 403
-                ? "Acesso negado ao consultar as contas."
-                : success || unconfirmed
-                  ? "Não foi possível recarregar a lista de contas."
-                  : "Não foi possível carregar a lista de contas."}
+              {success || reloadNotice
+                ? "Não foi possível recarregar a lista de contas."
+                : "Não foi possível carregar a lista de contas."}
             </p>
             <p>{listError.message}</p>
             {accounts && <p>A lista exibida está desatualizada.</p>}
           </div>
           <button className="btn btn-ghost" type="button" onClick={reloadAccounts}>
-            {success || unconfirmed ? "Recarregar lista" : "Tentar novamente"}
+            {success || reloadNotice ? "Recarregar lista" : "Tentar novamente"}
           </button>
         </div>
       )}
@@ -220,9 +276,6 @@ function Users({ token }: { token: string }) {
                     </thead>
                     <tbody>
                       {visibleAccounts.map((account) => {
-                        const availableRoles = PROMOTION_ROLES.filter((role) =>
-                          !account.cargos.some(({ cargo }) => cargo === role),
-                        );
                         return (
                           <tr className="border-b border-line last:border-b-0 [&>*]:p-2 [&>*]:align-top" key={account.id}>
                             <th className="wrap-anywhere" scope="row">{account.nome}</th>
@@ -230,22 +283,24 @@ function Users({ token }: { token: string }) {
                             <td><time dateTime={account.criadoEm}>{registrationDate.format(new Date(account.criadoEm))}</time></td>
                             <td>{account.cargos.map(({ cargo }) => ROLE_LABEL[cargo]).join(", ") || "Sem cargos"}</td>
                             <td>
-                              {availableRoles.length === 0 ? <span className="muted">Já possui DEPPI e ADMIN</span> : (
-                                <div className="flex flex-wrap items-start gap-2">
-                                  {availableRoles.map((cargo) => (
+                              <div className="flex flex-wrap items-start gap-2">
+                                {MANAGED_ROLES.map((cargo) => {
+                                  const hasRole = account.cargos.some((role) => role.cargo === cargo);
+                                  const label = hasRole ? `Remover ${cargo}` : `Promover a ${cargo}`;
+                                  return (
                                     <button
                                       key={cargo}
                                       className="btn btn-ghost whitespace-nowrap"
                                       type="button"
-                                      aria-label={`Promover a ${cargo} (${account.nome})`}
-                                      disabled={!canPromote}
-                                      onClick={() => openPromotion({ account, cargo })}
+                                      aria-label={`${label} (${account.nome})`}
+                                      disabled={!canChangeRole}
+                                      onClick={() => openChange({ account, cargo, action: hasRole ? "remove" : "add" })}
                                     >
-                                      Promover a {cargo}
+                                      {label}
                                     </button>
-                                  ))}
-                                </div>
-                              )}
+                                  );
+                                })}
+                              </div>
                             </td>
                           </tr>
                         );
@@ -259,30 +314,45 @@ function Users({ token }: { token: string }) {
         </section>
       )}
 
-      {promotion && (
-        <ReviewDialog title="Confirmar promoção" onClose={() => setPromotion(null)} busy={sending}>
+      {change && (
+        <ReviewDialog title={isRemoval ? "Confirmar remoção de cargo" : "Confirmar promoção"} onClose={() => setChange(null)} busy={sending}>
           <p>
-            Adicionar o cargo <strong>{promotion.cargo}</strong> à conta de <strong>{promotion.account.nome}</strong> ({promotion.account.emailInstitucional})?
+            {isRemoval ? "Remover" : "Adicionar"} o cargo <strong>{change.cargo}</strong>
+            {isRemoval ? " da conta de " : " à conta de "}
+            <strong>{change.account.nome}</strong> ({change.account.emailInstitucional})?
           </p>
-          {promotionError && (
+          {isRemoval && change.cargo === "ADMIN" && (!authenticatedId || change.account.id === authenticatedId) && (
+            <p>{authenticatedId
+              ? "Esta ação pode encerrar seu acesso à gestão de usuários."
+              : "A remoção do próprio cargo ADMIN pode encerrar seu acesso à gestão de usuários."}</p>
+          )}
+          {changeError && (
             <div className="alert" role="alert">
               <p className="font-bold">
-                {promotionError.status === 403 ? "Acesso negado para esta promoção." : "Não foi possível concluir a promoção."}
+                {isRemoval ? "Não foi possível remover o cargo." : "Não foi possível concluir a promoção."}
               </p>
-              <p>{promotionError.message}</p>
-              {promotionError.fieldErrors.length > 0 && (
+              <p>{changeError.message}</p>
+              {changeError.fieldErrors.length > 0 && (
                 <ul className="list-disc pl-5">
-                  {promotionError.fieldErrors.map(({ campo, mensagem }, index) => (
+                  {changeError.fieldErrors.map(({ campo, mensagem }, index) => (
                     <li key={`${campo}-${index}`}>{mensagem}{campo && ` (${campo})`}</li>
                   ))}
                 </ul>
               )}
+              {(changeError.status === 409 || (isRemoval && changeError.status === 404)) && (
+                <button className="btn btn-ghost" type="button" onClick={() => {
+                  setChange(null);
+                  reloadAccounts();
+                }}>
+                  Recarregar lista
+                </button>
+              )}
             </div>
           )}
-          {sending && <p role="status">Enviando promoção…</p>}
+          {sending && <p role="status">Enviando {isRemoval ? "remoção" : "promoção"}…</p>}
           <div className="flex flex-wrap justify-end gap-3">
-            <button className="btn btn-ghost" type="button" disabled={sending} onClick={() => setPromotion(null)}>Cancelar</button>
-            <button className="btn" type="button" disabled={!canPromote} onClick={confirmPromotion}>Confirmar</button>
+            <button className="btn btn-ghost" type="button" disabled={sending} onClick={() => setChange(null)}>Cancelar</button>
+            <button className="btn" type="button" disabled={!canChangeRole} onClick={confirmChange}>Confirmar</button>
           </div>
         </ReviewDialog>
       )}
