@@ -15,7 +15,7 @@ const CLIENT_AUTH_PATHS = [
   '/professor',
 ];
 
-export function middleware(request: NextRequest) {
+export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
   if (
