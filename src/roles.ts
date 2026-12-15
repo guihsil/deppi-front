@@ -22,7 +22,6 @@ export const ROUTES: readonly RouteDefinition[] = [
   { path: "/deppi/instituicoes", label: "Instituições", roles: ["DEPPI", "ADMIN"] },
   { path: "/deppi/professores", label: "Professores", roles: ["DEPPI"] },
   { path: "/deppi/cursos", label: "Cursos", roles: ["DEPPI", "ADMIN"] },
-  { path: "/admin/relatorios", label: "Relatórios", roles: ["ADMIN"] },
   { path: "/admin/usuarios", label: "Gestão de usuários", roles: ["ADMIN"] },
   { path: "/professor", label: "Início", roles: ["PROFESSOR"] },
   { path: "/professor/cursos", label: "Criar curso", roles: ["PROFESSOR"] },

@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { api } from "../api";
+import { useEffect, useRef, useState } from "react";
+import { ApiError, api, apiBlob } from "../api";
 import { useAuth } from "../auth/AuthContext";
 import type { Role } from "../roles";
 
@@ -150,6 +150,27 @@ export default function AdminHome() {
   const [erro, setErro] = useState("");
   const [loading, setLoading] = useState(true);
   const [refreshCount, setRefreshCount] = useState(0);
+  const exportRequest = useRef<AbortController | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState("");
+
+  useEffect(
+    () => () => {
+      exportRequest.current?.abort();
+      exportRequest.current = null;
+      setExporting(false);
+      setExportError("");
+    },
+    [token],
+  );
+
+  useEffect(
+    () => () => {
+      exportRequest.current?.abort();
+      exportRequest.current = null;
+    },
+    [],
+  );
 
   useEffect(() => {
     let active = true;
@@ -191,6 +212,51 @@ export default function AdminHome() {
     );
   }
 
+  async function exportCsv() {
+    if (!token || exporting || exportRequest.current) return;
+
+    const controller = new AbortController();
+    exportRequest.current = controller;
+    setExporting(true);
+    setExportError("");
+
+    try {
+      const csv = await apiBlob("/admin/relatorios/cursos/exportar", {
+        token,
+        cache: "no-store",
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
+
+      const url = URL.createObjectURL(csv);
+      const link = document.createElement("a");
+      try {
+        link.href = url;
+        link.download = "relatorio_cursos_ifce.csv";
+        document.body.append(link);
+        link.click();
+      } finally {
+        link.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 0);
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        setExportError(
+          error instanceof ApiError
+            ? error.message
+            : "Não foi possível baixar o arquivo CSV.",
+        );
+      }
+    } finally {
+      if (exportRequest.current === controller) {
+        exportRequest.current = null;
+      }
+      if (!controller.signal.aborted) {
+        setExporting(false);
+      }
+    }
+  }
+
   const vagas = data?.cursos.vagas;
   const percentage =
     vagas && vagas.totalOfertadas > 0
@@ -206,11 +272,17 @@ export default function AdminHome() {
             Olá, {usuario?.nome?.split(" ")[0]}! Este é o resumo de como o DEPPI está hoje.
           </p>
         </div>
-        <button className="btn btn-ghost" type="button" onClick={carregar} disabled={loading}>
-          {loading ? "Atualizando…" : "Atualizar"}
-        </button>
+        <div className="flex flex-wrap justify-end gap-2">
+          <button className="btn btn-ghost" type="button" onClick={exportCsv} disabled={!token || exporting}>
+            {exporting ? "Exportando CSV…" : "Exportar CSV"}
+          </button>
+          <button className="btn btn-ghost" type="button" onClick={carregar} disabled={loading}>
+            {loading ? "Atualizando…" : "Atualizar"}
+          </button>
+        </div>
       </header>
 
+      {exportError && <p className="alert" role="alert">{exportError}</p>}
       {erro && <p className="alert" role="alert">{erro}</p>}
       {!data && loading && (
         <p className="muted">Carregando os números… (o servidor pode demorar a acordar)</p>
